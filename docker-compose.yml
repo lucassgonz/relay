@@ -1,0 +1,42 @@
+# Full production topology on one machine: API, worker, Postgres, Redis, Prometheus.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: relay, POSTGRES_PASSWORD: relay, POSTGRES_DB: relay }
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "relay"], interval: 2s, retries: 15 }
+
+  redis:
+    image: redis:7-alpine
+
+  migrate:
+    build: .
+    command: ["node", "dist/db/migrate.js"]
+    env_file: .env
+    environment: { DATABASE_URL: postgres://relay:relay@postgres:5432/relay }
+    depends_on: { postgres: { condition: service_healthy } }
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      DRIVER: production
+      DATABASE_URL: postgres://relay:relay@postgres:5432/relay
+      REDIS_URL: redis://redis:6379
+    ports: ["3000:3000"]
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_started } }
+
+  worker:
+    build: .
+    command: ["node", "dist/worker.js"]
+    env_file: .env
+    environment:
+      DRIVER: production
+      DATABASE_URL: postgres://relay:relay@postgres:5432/relay
+      REDIS_URL: redis://redis:6379
+    deploy: { replicas: 2 }
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_started } }
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
